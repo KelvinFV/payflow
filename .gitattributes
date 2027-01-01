@@ -1,0 +1,9 @@
+* text=auto
+
+# Estes arquivos rodam ou são lidos em Linux.
+*.sh text eol=lf
+mvnw text eol=lf
+*.conf text eol=lf
+infra/postgres/*.sql text eol=lf
+
+*.cmd text eol=crlf

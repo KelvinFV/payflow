@@ -1,0 +1,46 @@
+name: payflow
+
+services:
+  db:
+    image: postgres:18-alpine
+    # Copia a chave TLS com permissão 0600 e só então chama o entrypoint oficial.
+    entrypoint: ["sh", "/infra/iniciar-com-tls.sh"]
+    command:
+      - postgres
+      - -c
+      - hba_file=/infra/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - ssl=on
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - ssl_cert_file=/etc/payflow-tls/server.crt
+      - -c
+      - ssl_key_file=/etc/payflow-tls/server.key
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env (veja .env.example)}
+      PAYFLOW_DB_USER: ${PAYFLOW_DB_USER:?defina PAYFLOW_DB_USER no .env (veja .env.example)}
+      PAYFLOW_DB_PASSWORD: ${PAYFLOW_DB_PASSWORD:?defina PAYFLOW_DB_PASSWORD no .env (veja .env.example)}
+    ports:
+      # 5433 porque a 5432 do Windows pode já estar em uso por outro PostgreSQL.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      # A partir do 18 o volume fica na pasta acima: os dados vão para 18/docker.
+      - db_data:/var/lib/postgresql
+      - ./infra/postgres:/infra:ro
+      - ./infra/postgres/criar-banco.sql:/docker-entrypoint-initdb.d/10-criar-banco.sql:ro
+      - ./certs:/certs:ro
+    mem_limit: 512m
+    healthcheck:
+      # Por TCP: o servidor temporário da primeira inicialização só atende no socket.
+      # Com o usuário da aplicação, o único que o pg_hba.conf aceita por TCP.
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U $$PAYFLOW_DB_USER -d payflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  db_data:

@@ -1,0 +1,19 @@
+# Segredos
+.env
+.env.*
+!.env.example
+/certs/
+
+# Artefatos
+target/
+node_modules/
+dist/
+
+# Configuração local
+.claude/settings.local.json
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
