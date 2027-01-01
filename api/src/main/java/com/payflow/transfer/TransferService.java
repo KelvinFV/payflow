@@ -4,6 +4,7 @@ import com.payflow.account.Account;
 import com.payflow.account.AccountService;
 import com.payflow.ledger.LedgerService;
 import com.payflow.ledger.MovementType;
+import com.payflow.outbox.Outbox;
 import com.payflow.shared.ApiException;
 import com.payflow.shared.ErrorCode;
 import java.time.Instant;
@@ -23,6 +24,7 @@ public class TransferService {
     private final TransferRepository transfers;
     private final AccountService accountService;
     private final LedgerService ledgerService;
+    private final Outbox outbox;
     private final TransferLimits limits;
     private final TransactionTemplate transaction;
 
@@ -30,11 +32,13 @@ public class TransferService {
             TransferRepository transfers,
             AccountService accountService,
             LedgerService ledgerService,
+            Outbox outbox,
             TransferLimits limits,
             TransactionTemplate transaction) {
         this.transfers = transfers;
         this.accountService = accountService;
         this.ledgerService = ledgerService;
+        this.outbox = outbox;
         this.limits = limits;
         this.transaction = transaction;
     }
@@ -79,7 +83,11 @@ public class TransferService {
         Transfer transfer = rejectionFor(payer, request.amountCents(), now)
                 .map(reason -> Transfer.rejected(idempotencyKey, request, reason, now))
                 .orElseGet(() -> Transfer.completed(idempotencyKey, request, moveMoney(request), now));
-        return transfers.saveAndFlush(transfer);
+        // O flush vem antes: quem perde a corrida da chave para aqui e não chega a gravar evento
+        transfers.saveAndFlush(transfer);
+        TransferEvent event = TransferEvent.of(transfer);
+        outbox.append(event.eventId(), event.type(), event.payerAccountId().toString(), event);
+        return transfer;
     }
 
     private UUID moveMoney(CreateTransferRequest request) {

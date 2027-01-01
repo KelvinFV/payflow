@@ -27,6 +27,48 @@ spring:
       accept-float-as-int: false
     mapper:
       allow-coercion-of-scalars: false
+  kafka:
+    bootstrap-servers: ${PAYFLOW_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    admin:
+      # Prazos da conferência feita pelo KafkaStatus. O operation-timeout sozinho não basta: com o
+      # Kafka fora do ar, o cliente esperaria o default.api.timeout.ms, de 60 s
+      operation-timeout: 5s
+      close-timeout: 1s
+      properties:
+        request.timeout.ms: 4000
+        default.api.timeout.ms: 5000
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        # O envio acontece com a transação do banco aberta, que cai com 30 s ociosa. As contas
+        # estão em OutboxPublisher
+        max.block.ms: 3000
+        request.timeout.ms: 4000
+        delivery.timeout.ms: 8000
+        linger.ms: 0
+        # Menor que o max.block.ms: senão, na volta do Kafka, o envio vence antes de o produtor reconectar
+        reconnect.backoff.max.ms: 1000
+    consumer:
+      group-id: payflow-notifications
+      # Um grupo novo também lê o que chegou antes dele
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      # Poucos por vez, para o lote caber com folga no max.poll.interval.ms (5 min) mesmo com o banco lento
+      max-poll-records: 10
+      properties:
+        # Uma mensagem maior que o limite ainda é entregue, sozinha: ela é descartada, não trava a partição
+        max.partition.fetch.bytes: 131072
+        fetch.max.bytes: 1048576
+        reconnect.backoff.max.ms: 5000
+        # Descobre logo o tópico criado depois da subida
+        metadata.max.age.ms: 10000
+        # Sem isto, um endereço que o DNS ainda não resolve impediria a subida da api. O prazo (1 ano)
+        # é o tempo que o consumidor insiste
+        bootstrap.resolve.timeout.ms: 31536000000
+    listener:
+      # Confirma cada mensagem só depois de tratada
+      ack-mode: record
   servlet:
     multipart:
       enabled: false
@@ -62,6 +104,13 @@ logging:
   level:
     # O Hibernate registra a mensagem crua do banco; quem registra o erro é o ApiExceptionHandler
     org.hibernate.orm.jdbc.error: "off"
+    # Os clientes listam a configuração inteira a cada conexão e, com o Kafka fora do ar, repetem o
+    # mesmo aviso a cada tentativa, até várias vezes por segundo. Quem avisa da queda e da volta é o
+    # KafkaStatus
+    org.apache.kafka: warn
+    org.apache.kafka.clients.ClientUtils: error
+    org.apache.kafka.clients.NetworkClient: error
+    org.springframework.kafka.core.KafkaAdmin: "off"
 
 payflow:
   crypto:
@@ -71,5 +120,11 @@ payflow:
   transfer:
     max-amount-cents: ${PAYFLOW_TRANSFER_MAX_AMOUNT_CENTS:500000}
     daily-limit-cents: ${PAYFLOW_TRANSFER_DAILY_LIMIT_CENTS:1000000}
+  kafka:
+    topic: payflow.transfers
+  outbox:
+    # Desligado, os eventos só saem quando alguém chama OutboxPublisher.publishPending
+    scheduler-enabled: true
+    interval: 1s
   seed:
     enabled: true
