@@ -31,10 +31,11 @@ Este é o contrato entre os agentes. Quem escreve os testes e quem escreve o có
 | `GET /accounts/{id}/notifications?page=0&size=20` | notificações, da mais recente para a mais antiga |
 
 - Ids são UUID. `size` vai até 100. `Idempotency-Key` tem de 1 a 64 caracteres entre letras sem acento, números, `-` e `_`.
-- Conta na resposta: `id`, `holderName`, `maskedDocument` (`***.456.789-**`), `balanceCents`.
+- Conta na resposta: `id`, `holderName`, `maskedDocument` (`***.***.789-**`), `balanceCents`.
 - Corpo da transferência: `payerAccountId`, `payeeAccountId`, `amountCents`.
 - Transferência na resposta 201: `id`, `payerAccountId`, `payeeAccountId`, `amountCents`, `status` (`COMPLETED`), `createdAt`. A rejeitada responde com o erro 422 e fica gravada com `status` `REJECTED` e o `code` em `rejection_reason`.
 - Item do extrato: `id`, `type` (`DEPOSIT` ou, a partir da Etapa 2, `TRANSFER`), `amountCents` com sinal (negativo saiu, positivo entrou), `createdAt`.
+- Item de notificação: `id`, `type` (`TRANSFER_SENT`, `TRANSFER_RECEIVED` ou `TRANSFER_REJECTED`), `transferId`, `amountCents` (sempre positivo), `rejectionReason` (nulo, salvo na rejeitada), `createdAt` (o `occurredAt` do evento).
 - Páginas: `items`, `page`, `size`, `totalItems`.
 
 ## Erros (Problem Details, RFC 9457)
@@ -85,6 +86,12 @@ Transferência concluída devolve 201. Repetir a mesma chave com o mesmo corpo d
 - JSON com `eventId`, `type`, `occurredAt`, `transferId`, `payerAccountId`, `payeeAccountId`, `amountCents`, `rejectionReason`.
 - `transfer.completed` notifica pagador e recebedor. `transfer.rejected` notifica só o pagador.
 - Evento duplicado é barrado pela chave única (`event_id`, `account_id`).
+- O evento é gravado na tabela `outbox_event`, na mesma transação da transferência, só quando ela é gravada: repetir a chave não gera outro evento.
+- O publicador envia os pendentes em ordem, com o `payerAccountId` como chave, e só marca como enviado depois da confirmação do Kafka. Com o Kafka fora do ar, as transferências continuam e os eventos esperam.
+- A entrega é "pelo menos uma vez"; quem garante uma notificação só é a chave única.
+- O consumidor aceita só JSON dos dois tipos acima, com até 16 KB e todos os campos válidos. O que não passa é descartado, com um aviso no log sem o conteúdo da mensagem, e a fila continua. Falha temporária, como banco fora do ar, é tentada de novo, não descartada.
+- Endereço do Kafka em `PAYFLOW_KAFKA_BOOTSTRAP_SERVERS` (padrão `localhost:9092`).
+- O evento não leva nome nem documento do titular.
 
 ## Documento do titular
 
