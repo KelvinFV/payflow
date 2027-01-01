@@ -12,12 +12,24 @@ spring:
       data-source-properties:
         # Sem isto, a exceção do driver traz os valores da linha ("Key (...) already exists")
         logServerErrorDetail: false
+        # Prazos por conexão (lock_timeout de 5 s e transação ociosa de 30 s). Aqui, e não na URL,
+        # para continuarem valendo quando PAYFLOW_DB_URL muda
+        options: "-c lock_timeout=5000 -c idle_in_transaction_session_timeout=30000"
   jpa:
     open-in-view: false
     hibernate:
       ddl-auto: validate
     properties:
       hibernate.jdbc.time_zone: UTC
+  jackson:
+    # Por padrão o Jackson corta 10.5 para 10 e aceita "100" como número; em dinheiro isso é erro
+    deserialization:
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+  servlet:
+    multipart:
+      enabled: false
   mvc:
     # A mensagem dos erros de validação do Spring inclui o valor rejeitado
     log-resolved-exception: false
@@ -28,6 +40,9 @@ spring:
       include-binding-errors: never
       include-exception: false
 
+server:
+  # Só a própria máquina alcança a api, que ainda não tem login; no contêiner é 0.0.0.0
+  address: ${PAYFLOW_SERVER_ADDRESS:127.0.0.1}
 
 management:
   endpoints:
@@ -53,5 +68,8 @@ payflow:
     # Vazio aqui só para a CryptoKeys recusar a subida com uma mensagem clara
     data-key: ${PAYFLOW_DATA_KEY:}
     hash-key: ${PAYFLOW_HASH_KEY:}
+  transfer:
+    max-amount-cents: ${PAYFLOW_TRANSFER_MAX_AMOUNT_CENTS:500000}
+    daily-limit-cents: ${PAYFLOW_TRANSFER_DAILY_LIMIT_CENTS:1000000}
   seed:
     enabled: true

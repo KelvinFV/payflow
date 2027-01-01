@@ -2,16 +2,22 @@ package com.payflow.shared;
 
 import java.net.URI;
 import java.util.stream.Collectors;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.MessageSourceResolvable;
+import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -27,6 +33,16 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Object> handleApiException(ApiException ex) {
         return problem(ex.code().status(), ex.code(), ex.getMessage(), new HttpHeaders());
+    }
+
+    /** Parâmetro da URL que o Tomcat não consegue decodificar, como ?page=%zz. */
+    @ExceptionHandler(InvalidParameterException.class)
+    ResponseEntity<Object> handleMalformedParameter(InvalidParameterException ex) {
+        return problem(
+                ErrorCode.INVALID_REQUEST.status(),
+                ErrorCode.INVALID_REQUEST,
+                "A URL tem um parâmetro malformado.",
+                new HttpHeaders());
     }
 
     @ExceptionHandler(Exception.class)
@@ -74,7 +90,9 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
             case 405 -> "Método não permitido";
             case 406 -> "Formato de resposta não aceito";
             case 409 -> "Conflito";
+            case 413 -> "Corpo grande demais";
             case 415 -> "Tipo de conteúdo não aceito";
+            case 422 -> "Operação recusada";
             case 500 -> "Erro interno";
             default -> "Requisição inválida";
         };
@@ -83,24 +101,38 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     private static String detailFor(Exception ex, HttpStatusCode status) {
         return switch (ex) {
             case MethodArgumentNotValidException invalid -> invalid.getFieldErrors().stream()
-                    .map(error -> error.getField() + ": " + error.getDefaultMessage())
+                    // A mensagem padrão de uma falha de conversão cita classes do Java
+                    .map(error -> error.getField() + ": "
+                            + (error.isBindingFailure() ? "valor inválido" : error.getDefaultMessage()))
                     .sorted()
                     .collect(Collectors.joining("; "));
             case HandlerMethodValidationException invalid -> invalid.getParameterValidationResults().stream()
                     .flatMap(result -> result.getResolvableErrors().stream()
-                            .map(error -> result.getMethodParameter().getParameterName()
+                            .map(error -> nameOf(error, result.getMethodParameter())
                                     + ": " + error.getDefaultMessage()))
                     .sorted()
                     .collect(Collectors.joining("; "));
+            case MissingRequestHeaderException missing -> missing.getHeaderName() + ": é obrigatório";
             case MethodArgumentTypeMismatchException mismatch -> mismatch.getName() + ": valor inválido";
-            case HttpMessageNotReadableException _ -> "O corpo da requisição está ausente ou não é um JSON válido.";
+            case HttpMessageNotReadableException _ ->
+                    "O corpo da requisição está ausente, não é um JSON válido ou tem um campo com tipo errado.";
             default -> switch (status.value()) {
                 case 404 -> "Esta rota não existe.";
                 case 405 -> "Esta rota não aceita o método usado.";
                 case 406 -> "A api responde apenas em JSON.";
+                case 413 -> "O corpo da requisição passa de 16 KB.";
                 case 415 -> "Envie o corpo como application/json.";
                 default -> "A requisição é inválida.";
             };
         };
+    }
+
+    /** Nome que o cliente conhece: o do campo do corpo, o do cabeçalho ou o do parâmetro. */
+    private static String nameOf(MessageSourceResolvable error, MethodParameter parameter) {
+        if (error instanceof FieldError fieldError) {
+            return fieldError.getField();
+        }
+        RequestHeader header = parameter.getParameterAnnotation(RequestHeader.class);
+        return header != null ? header.name() : parameter.getParameterName();
     }
 }
