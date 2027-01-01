@@ -34,6 +34,7 @@ Este é o contrato entre os agentes. Quem escreve os testes e quem escreve o có
 - Conta na resposta: `id`, `holderName`, `maskedDocument` (`***.456.789-**`), `balanceCents`.
 - Corpo da transferência: `payerAccountId`, `payeeAccountId`, `amountCents`.
 - Transferência na resposta: `id`, `payerAccountId`, `payeeAccountId`, `amountCents`, `status` (`COMPLETED` ou `REJECTED`), `rejectionReason`, `createdAt`.
+- Item do extrato: `id`, `type` (`DEPOSIT` ou, a partir da Etapa 2, `TRANSFER`), `amountCents` com sinal (negativo saiu, positivo entrou), `createdAt`.
 - Páginas: `items`, `page`, `size`, `totalItems`.
 
 ## Erros (Problem Details, RFC 9457)
@@ -52,6 +53,8 @@ Este é o contrato entre os agentes. Quem escreve os testes e quem escreve o có
 | 422 | `IDEMPOTENCY_KEY_REUSED` | mesma chave com corpo diferente |
 | 500 | `INTERNAL_ERROR` | falha inesperada, com texto genérico |
 
+Rota inexistente (404), método (405), formato de resposta (406) e tipo de conteúdo (415) mantêm o próprio status, com `code` `INVALID_REQUEST`.
+
 Transferência concluída devolve 201. Repetir a mesma chave com o mesmo corpo devolve a resposta original, seja ela concluída ou rejeitada, sem mover dinheiro de novo. A chave é única no sistema inteiro.
 
 ## Dinheiro e livro-razão
@@ -61,7 +64,7 @@ Transferência concluída devolve 201. Repetir a mesma chave com o mesmo corpo d
 - O saldo fica guardado na conta e muda na mesma transação dos lançamentos. Ele sempre é igual à soma dos lançamentos da conta.
 - O depósito inicial sai de uma conta interna do sistema (`SYSTEM`). Só ela pode ficar negativa, e ela não aparece na api nem aceita transferências.
 - Contas de clientes têm `CHECK` no banco impedindo saldo negativo.
-- O bloqueio usa `SELECT ... FOR UPDATE` nas duas contas, em ordem de id.
+- O bloqueio das duas contas é feito no `SELECT`, em ordem de id. O Hibernate gera `FOR NO KEY UPDATE`, variante do `FOR UPDATE` no PostgreSQL que também serializa as mudanças de saldo.
 
 ## Datas
 
