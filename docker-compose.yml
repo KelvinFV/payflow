@@ -112,10 +112,68 @@ services:
       # que abre outra JVM: por isso o intervalo é maior que o do banco.
       test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:19092 >/dev/null 2>&1"]
       interval: 30s
-      timeout: 10s
+      # A JVM da checagem leva de 7 a 9 s nesta máquina, e mais com ela ocupada.
+      timeout: 25s
       retries: 3
       start_period: 60s
       start_interval: 5s
+
+  api:
+    build: ./api
+    environment:
+      # Dentro do contêiner; no Windows, a porta publicada continua só em 127.0.0.1.
+      PAYFLOW_SERVER_ADDRESS: 0.0.0.0
+      PAYFLOW_DB_URL: jdbc:postgresql://db:5432/payflow?sslmode=verify-full&sslrootcert=/certs/server.crt
+      PAYFLOW_DB_USER: ${PAYFLOW_DB_USER:?defina PAYFLOW_DB_USER no .env (veja .env.example)}
+      PAYFLOW_DB_PASSWORD: ${PAYFLOW_DB_PASSWORD:?defina PAYFLOW_DB_PASSWORD no .env (veja .env.example)}
+      PAYFLOW_DATA_KEY: ${PAYFLOW_DATA_KEY:?defina PAYFLOW_DATA_KEY no .env (veja .env.example)}
+      PAYFLOW_HASH_KEY: ${PAYFLOW_HASH_KEY:?defina PAYFLOW_HASH_KEY no .env (veja .env.example)}
+      PAYFLOW_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # Só o certificado, para conferir o servidor. A chave fica com o banco.
+      - ./certs/server.crt:/certs/server.crt:ro
+    # O Kafka fica de fora de propósito: sem ele, a api sobe e os eventos esperam.
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      # A subida leva cerca de 45 s nesta máquina.
+      start_period: 120s
+      start_interval: 5s
+
+  web:
+    build: ./web
+    ports:
+      - "127.0.0.1:3000:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 2s
 
 volumes:
   db_data:
