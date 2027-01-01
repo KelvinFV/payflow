@@ -1,9 +1,12 @@
 package com.payflow.account;
 
+import com.payflow.shared.PageQuery;
+import com.payflow.shared.PageResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
-import java.util.List;
 import java.util.UUID;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,7 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/accounts")
+@RequestMapping(path = "/accounts", produces = MediaType.APPLICATION_JSON_VALUE)
 public class AccountController {
 
     private final AccountService accountService;
@@ -23,8 +26,8 @@ public class AccountController {
     }
 
     @GetMapping
-    public List<AccountResponse> list() {
-        return accountService.listCustomers().stream().map(AccountResponse::from).toList();
+    public PageResponse<AccountResponse> list(@Valid @ParameterObject PageQuery query) {
+        return PageResponse.from(accountService.listCustomers(query.toPageable()), AccountResponse::from);
     }
 
     @PostMapping

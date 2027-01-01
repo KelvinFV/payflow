@@ -5,12 +5,12 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public record CreateAccountRequest(
-        // O PostgreSQL recusa o caractere nulo em texto, então controles são barrados já na entrada
+        // O PostgreSQL recusa o caractere nulo, e os invisíveis (como U+202E) fariam um nome parecer outro
         @NotNull(message = "é obrigatório")
         @Size(max = 120, message = "deve ter no máximo 120 caracteres")
         @Pattern(
-                regexp = "(?=.*\\p{L})[^\\p{Cntrl}]*",
-                message = "deve ter ao menos uma letra e nenhum caractere de controle")
+                regexp = "(?=.*\\p{L})[^\\p{C}\\p{Zl}\\p{Zp}]*",
+                message = "deve ter ao menos uma letra e nenhum caractere de controle ou invisível")
         String holderName,
 
         // Os dígitos verificadores são conferidos em Cpf

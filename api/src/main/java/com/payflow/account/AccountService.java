@@ -2,10 +2,11 @@ package com.payflow.account;
 
 import com.payflow.shared.ApiException;
 import com.payflow.shared.ErrorCode;
-import java.util.List;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,8 +24,8 @@ public class AccountService {
     }
 
     @Transactional(readOnly = true)
-    public List<Account> listCustomers() {
-        return accounts.findByTypeOrderByCreatedAtAscIdAsc(AccountType.CUSTOMER);
+    public Page<Account> listCustomers(Pageable pageable) {
+        return accounts.findByTypeOrderByCreatedAtAscIdAsc(AccountType.CUSTOMER, pageable);
     }
 
     /** A conta SYSTEM é tratada como inexistente. */

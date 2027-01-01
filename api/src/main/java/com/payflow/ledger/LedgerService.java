@@ -10,8 +10,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Único lugar que move dinheiro: saldos e lançamentos mudam juntos ou nada muda. */
@@ -65,12 +66,14 @@ public class LedgerService {
     }
 
     @Transactional(readOnly = true)
-    public Page<LedgerEntry> statement(UUID accountId, int page, int size) {
+    public Page<LedgerEntry> statement(UUID accountId, Pageable pageable) {
         accountService.getCustomer(accountId);
-        return entries.findByAccountIdOrderByCreatedAtDescIdDesc(accountId, PageRequest.of(page, size));
+        return entries.findByAccountIdOrderByCreatedAtDescIdDesc(accountId, pageable);
     }
 
-    private List<Account> lockAccounts(UUID first, UUID second) {
+    /** Bloqueia as duas contas até o fim da transação de quem chama e devolve os saldos atuais. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Account> lockAccounts(UUID first, UUID second) {
         List<Account> locked = accounts.lockAllInIdOrder(List.of(first, second));
         if (locked.size() != 2) {
             throw new ApiException(ErrorCode.ACCOUNT_NOT_FOUND, "Conta não encontrada.");
