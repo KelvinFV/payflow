@@ -26,6 +26,11 @@ export function Statement({ accountId, transferredAt }: { accountId: string; tra
                     </span>
                     <span className="row-text">
                       <span>{statementTitle(item)}</span>
+                      {item.counterpartyName && (
+                        <span className="counterparty">
+                          {item.amountCents < 0 ? 'Para' : 'De'} {item.counterpartyName}
+                        </span>
+                      )}
                       <time className="muted" dateTime={item.createdAt}>
                         {formatDateTime(item.createdAt)}
                       </time>

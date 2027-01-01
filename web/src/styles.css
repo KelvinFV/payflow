@@ -409,6 +409,16 @@ main {
   min-width: 0;
 }
 
+.row > .amount {
+  flex: none;
+}
+
+/* O nome vai até 120 caracteres e pode não ter espaço */
+.counterparty {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
 .direction {
   display: grid;
   flex: none;

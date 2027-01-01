@@ -10,6 +10,8 @@ export interface StatementItem {
   type: 'DEPOSIT' | 'TRANSFER'
   /** Negativo saiu, positivo entrou. */
   amountCents: number
+  /** Titular da outra conta; nulo no depósito. */
+  counterpartyName: string | null
   createdAt: string
 }
 

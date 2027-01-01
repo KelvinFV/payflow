@@ -31,8 +31,11 @@ beforeEach(() => {
       }
       if (list) {
         const item = { id: `${list}-${page}`, amountCents: 100, createdAt: '2027-01-01T12:00:00Z' }
-        const type = list === 'statement' ? 'DEPOSIT' : 'TRANSFER_RECEIVED'
-        return Response.json({ items: [{ ...item, type }], page, size, totalItems: size * 2 })
+        const extra =
+          list === 'statement'
+            ? { type: 'DEPOSIT', counterpartyName: null }
+            : { type: 'TRANSFER_RECEIVED', transferId: 't', rejectionReason: null }
+        return Response.json({ items: [{ ...item, ...extra }], page, size, totalItems: size * 2 })
       }
       return Response.json(
         url.pathname === '/accounts' ? { items: [payer, payee], page, size, totalItems: 2 } : payer,
