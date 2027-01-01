@@ -1,0 +1,57 @@
+spring:
+  application:
+    name: payflow-api
+  config:
+    # A api roda a partir de api/; o .env fica na raiz e variáveis de ambiente têm prioridade sobre ele
+    import: "optional:file:../.env[.properties]"
+  datasource:
+    url: ${PAYFLOW_DB_URL:jdbc:postgresql://localhost:5433/payflow?sslmode=verify-full&sslrootcert=../certs/server.crt}
+    username: ${PAYFLOW_DB_USER}
+    password: ${PAYFLOW_DB_PASSWORD}
+    hikari:
+      data-source-properties:
+        # Sem isto, a exceção do driver traz os valores da linha ("Key (...) already exists")
+        logServerErrorDetail: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  mvc:
+    # A mensagem dos erros de validação do Spring inclui o valor rejeitado
+    log-resolved-exception: false
+  web:
+    error:
+      include-stacktrace: never
+      include-message: never
+      include-binding-errors: never
+      include-exception: false
+
+
+management:
+  endpoints:
+    web:
+      discovery:
+        enabled: false
+      exposure:
+        include: health,info
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    # O Hibernate registra a mensagem crua do banco; quem registra o erro é o ApiExceptionHandler
+    org.hibernate.orm.jdbc.error: "off"
+
+payflow:
+  crypto:
+    # Vazio aqui só para a CryptoKeys recusar a subida com uma mensagem clara
+    data-key: ${PAYFLOW_DATA_KEY:}
+    hash-key: ${PAYFLOW_HASH_KEY:}
+  seed:
+    enabled: true
