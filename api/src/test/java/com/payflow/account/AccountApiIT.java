@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.payflow.support.IntegrationTest;
 import com.payflow.support.TestCpfs;
+import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -19,6 +21,7 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -80,11 +83,64 @@ class AccountApiIT extends IntegrationTest {
         String cpf = TestCpfs.next();
         String id = createAccount("Davi de Teste", cpf).json().get("id").asString();
 
-        Response response = get("/accounts");
+        List<JsonNode> accounts = allAccounts();
 
-        assertThat(response.status()).isEqualTo(200);
-        assertThat(response.body()).contains(id).doesNotContain(SYSTEM_ID);
-        assertDoesNotLeak(response.body(), cpf);
+        assertThat(accounts).extracting(a -> a.get("id").asString())
+                .contains(id).doesNotContain(SYSTEM_ID).doesNotHaveDuplicates();
+        // totalItems é conferido em cada página pelo allAccounts
+        assertThat(accounts).hasSize(customersInDatabase());
+        assertThat(accounts.getLast()).isEqualTo(get("/accounts/" + id).json());
+        assertDoesNotLeak(accounts.toString(), cpf);
+    }
+
+    @Test
+    void listsAccountsFromOldestToNewestInPages() {
+        List<String> created = List.of(
+                newAccount().toString(), newAccount().toString(), newAccount().toString());
+
+        List<String> all = allAccounts().stream().map(a -> a.get("id").asString()).toList();
+
+        assertThat(all.subList(all.size() - 3, all.size())).isEqualTo(created);
+        for (int page = 0; page < 3; page++) {
+            JsonNode json = get("/accounts?page=" + page + "&size=2").json();
+            assertThat(json.get("page").asInt()).isEqualTo(page);
+            assertThat(json.get("size").asInt()).isEqualTo(2);
+            assertThat(json.get("items").valueStream().map(a -> a.get("id").asString()))
+                    .containsExactlyElementsOf(all.subList(page * 2, page * 2 + 2));
+        }
+    }
+
+    @Test
+    void accountListUsesDefaultPageAndEndsEmpty() {
+        int total = customersInDatabase();
+
+        JsonNode first = get("/accounts").json();
+        assertThat(first.propertyNames()).containsExactlyInAnyOrder("items", "page", "size", "totalItems");
+        assertThat(first.get("page").asInt()).isZero();
+        assertThat(first.get("size").asInt()).isEqualTo(20);
+        assertThat(first.get("items")).hasSize(Math.min(20, total));
+        assertThat(first.get("totalItems").asInt()).isEqualTo(total);
+
+        JsonNode afterLast = get("/accounts?size=100&page=" + (total / 100 + 1)).json();
+        assertThat(afterLast.get("items").isArray()).isTrue();
+        assertThat(afterLast.get("items")).isEmpty();
+        assertThat(afterLast.get("totalItems").asInt()).isEqualTo(total);
+    }
+
+    private List<JsonNode> allAccounts() {
+        int total = customersInDatabase();
+        List<JsonNode> accounts = new ArrayList<>();
+        for (int page = 0; page <= total / 100; page++) {
+            Response response = get("/accounts?size=100&page=" + page);
+            assertThat(response.status()).as(response.body()).isEqualTo(200);
+            assertThat(response.json().get("totalItems").asInt()).isEqualTo(total);
+            response.json().get("items").forEach(accounts::add);
+        }
+        return accounts;
+    }
+
+    private int customersInDatabase() {
+        return jdbc.queryForObject("select count(*) from account where type = 'CUSTOMER'", Integer.class);
     }
 
     @ParameterizedTest
@@ -110,12 +166,94 @@ class AccountApiIT extends IntegrationTest {
     void rejectsInvalidPagination(String query) {
         UUID id = newAccount();
         assertProblem(get("/accounts/" + id + "/statement?" + query), 400, "INVALID_REQUEST");
+        assertProblem(get("/accounts?" + query), 400, "INVALID_REQUEST");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"size=1", "size=100"})
     void acceptsPaginationLimits(String query) {
         assertThat(get("/accounts/" + newAccount() + "/statement?" + query).status()).isEqualTo(200);
+        assertThat(get("/accounts?" + query).status()).isEqualTo(200);
+    }
+
+    @Test
+    void rejectsMalformedPercentEncoding() {
+        UUID id = newAccount();
+        assertProblem(getUnchecked("/accounts/" + id + "/statement?page=%zz"), 400, "INVALID_REQUEST");
+        assertProblem(getUnchecked("/accounts?page=%zz"), 400, "INVALID_REQUEST");
+    }
+
+    /** O segundo caso não tem boundary, então nem daria para ler as partes. */
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/form-data; boundary=limite-de-teste", "multipart/form-data"})
+    void rejectsMultipart(String contentType) {
+        String body = "--limite-de-teste\r\nContent-Disposition: form-data; name=\"holderName\"\r\n\r\nAna\r\n"
+                + "--limite-de-teste--\r\n";
+
+        Response response = post("/accounts", contentType, HttpRequest.BodyPublishers.ofString(body), Map.of());
+
+        assertProblem(response, 415, "INVALID_REQUEST");
+    }
+
+    /** O formato da resposta precisa ser recusado antes de criar a conta, não na hora de escrever. */
+    @Test
+    void unacceptableResponseFormatCreatesNothing() {
+        String cpf = TestCpfs.next();
+        String json = accountBody("Formato Recusado", cpf);
+        int before = customersInDatabase();
+
+        Response refused = postRaw("/accounts", json, Map.of("Accept", "application/xml"));
+
+        assertProblem(refused, 406, "INVALID_REQUEST");
+        assertDoesNotLeak(refused.body(), cpf);
+        assertThat(customersInDatabase()).isEqualTo(before);
+
+        Response created = postRaw("/accounts", json, Map.of("Accept", "application/json"));
+        assertThat(created.status()).as(created.body()).isEqualTo(201);
+        // O assertProblem exige application/problem+json, mesmo que o cliente só aceite application/json
+        assertProblem(postRaw("/accounts", json, Map.of("Accept", "application/json")),
+                409, "DOCUMENT_ALREADY_REGISTERED");
+    }
+
+    /** O JSON é válido, então só o tamanho pode causar a recusa. */
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void refusesBodyOverTheLimitAndAcceptsTheExactSize(boolean chunked, boolean spacesFirst) {
+        String cpf = TestCpfs.next();
+        String json = accountBody("Corpo Grande", cpf);
+        int before = customersInDatabase();
+
+        for (int size : new int[] {MAX_BODY_BYTES + 1, 10 * MAX_BODY_BYTES}) {
+            String tooBig = padded(json, size, spacesFirst);
+            Response response = chunked
+                    ? postChunked("/accounts", tooBig, Map.of()) : postRaw("/accounts", tooBig);
+            assertProblem(response, 413, "INVALID_REQUEST");
+            assertDoesNotLeak(response.body(), cpf);
+        }
+        assertThat(customersInDatabase()).isEqualTo(before);
+
+        String exact = padded(json, MAX_BODY_BYTES, spacesFirst);
+        Response response = chunked ? postChunked("/accounts", exact, Map.of()) : postRaw("/accounts", exact);
+        assertThat(response.status()).as(response.body()).isEqualTo(201);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Ana\u202EMaria", "Ana\u200BMaria", "Ana\u0085Maria", "Ana\u0085"})
+    void rejectsInvisibleCharactersInHolderName(String holderName) {
+        int before = customersInDatabase();
+
+        assertProblem(createAccount(holderName, TestCpfs.next()), 400, "INVALID_REQUEST");
+
+        assertThat(customersInDatabase()).isEqualTo(before);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"João D'Ávila-Souza", "Conceição Müller", "Ana M. Lima"})
+    void acceptsAccentsAndPunctuationInHolderName(String holderName) {
+        Response response = createAccount(holderName, TestCpfs.next());
+
+        assertThat(response.status()).as(response.body()).isEqualTo(201);
+        assertThat(response.json().get("holderName").asString()).isEqualTo(holderName);
     }
 
     @ParameterizedTest

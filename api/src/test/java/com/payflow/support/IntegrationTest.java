@@ -2,11 +2,14 @@ package com.payflow.support;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +31,12 @@ import tools.jackson.databind.json.JsonMapper;
 public abstract class IntegrationTest {
 
     protected static final String SYSTEM_ID = "00000000-0000-0000-0000-000000000001";
+
+    /** Limites fixos, para os testes não dependerem do padrão da aplicação. */
+    protected static final long MAX_AMOUNT = 500_000;
+    protected static final long DAILY_LIMIT = 1_000_000;
+
+    protected static final int MAX_BODY_BYTES = 16_384;
 
     private static final PostgreSQLContainer POSTGRES =
             new PostgreSQLContainer("postgres:18-alpine").withStartupTimeout(Duration.ofMinutes(4));
@@ -55,6 +64,8 @@ public abstract class IntegrationTest {
         registry.add("payflow.crypto.data-key", () -> TestKeys.TEST_ONLY_DATA_KEY);
         registry.add("payflow.crypto.hash-key", () -> TestKeys.TEST_ONLY_HASH_KEY);
         registry.add("payflow.seed.enabled", () -> "true");
+        registry.add("payflow.transfer.max-amount-cents", () -> MAX_AMOUNT);
+        registry.add("payflow.transfer.daily-limit-cents", () -> DAILY_LIMIT);
     }
 
     protected record Response(int status, String contentType, String body) {
@@ -68,14 +79,58 @@ public abstract class IntegrationTest {
     }
 
     protected Response postRaw(String path, String body) {
-        return send(HttpRequest.newBuilder()
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body)), path);
+        return postRaw(path, body, Map.of());
+    }
+
+    protected Response postRaw(String path, String body, Map<String, String> headers) {
+        return post(path, "application/json", HttpRequest.BodyPublishers.ofString(body), headers);
+    }
+
+    /** Sem Content-Length: o servidor só descobre o tamanho enquanto lê. */
+    protected Response postChunked(String path, String body, Map<String, String> headers) {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        return post(path, "application/json",
+                HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes)), headers);
+    }
+
+    protected Response post(
+            String path, String contentType, HttpRequest.BodyPublisher body, Map<String, String> headers) {
+        HttpRequest.Builder request = HttpRequest.newBuilder().header("Content-Type", contentType).POST(body);
+        headers.forEach(request::header);
+        return send(request, path);
+    }
+
+    /** Completa o JSON com espaços, que não mudam o conteúdo, até o tamanho pedido em bytes. */
+    protected static String padded(String json, int bytes, boolean spacesFirst) {
+        String spaces = " ".repeat(bytes - json.getBytes(StandardCharsets.UTF_8).length);
+        return spacesFirst ? spaces + json : json + spaces;
+    }
+
+    /** GET por soquete, para caminhos que o URI.create recusa. */
+    protected Response getUnchecked(String target) {
+        try (Socket socket = new Socket("localhost", port)) {
+            socket.setSoTimeout(30_000);
+            // Em HTTP/1.0 a resposta vem sem chunked e termina quando a conexão fecha
+            socket.getOutputStream().write(
+                    ("GET " + target + " HTTP/1.0\r\nHost: localhost\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            String[] parts = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8)
+                    .split("\r\n\r\n", 2);
+            String contentType = parts[0].lines()
+                    .filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13))
+                    .map(line -> line.substring(13).strip())
+                    .findFirst().orElse("");
+            return new Response(Integer.parseInt(parts[0].split(" ")[1]), contentType, parts[1]);
+        } catch (IOException e) {
+            throw new IllegalStateException("Falha ao chamar " + target, e);
+        }
     }
 
     protected Response createAccount(String holderName, String document) {
-        return postRaw("/accounts", JSON.writeValueAsString(
-                Map.of("holderName", holderName, "document", document)));
+        return postRaw("/accounts", accountBody(holderName, document));
+    }
+
+    protected static String accountBody(String holderName, String document) {
+        return JSON.writeValueAsString(Map.of("holderName", holderName, "document", document));
     }
 
     /** Cria uma conta com CPF novo e devolve o id. */

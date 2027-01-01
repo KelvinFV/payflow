@@ -47,7 +47,7 @@ class SeedIT extends IntegrationTest {
 
     private List<JsonNode> seeds() {
         // As seeds são os clientes mais antigos: existem antes de qualquer teste rodar
-        return get("/accounts").json().valueStream().limit(3).toList();
+        return get("/accounts?size=3").json().get("items").valueStream().toList();
     }
 
     private Map<String, Object> totals() {
