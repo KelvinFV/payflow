@@ -49,20 +49,4 @@ public class LedgerEntry {
         this.amountCents = amountCents;
         this.createdAt = createdAt;
     }
-
-    public UUID getId() {
-        return id;
-    }
-
-    public MovementType getType() {
-        return type;
-    }
-
-    public long getAmountCents() {
-        return amountCents;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
 }

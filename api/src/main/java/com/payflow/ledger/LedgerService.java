@@ -66,9 +66,9 @@ public class LedgerService {
     }
 
     @Transactional(readOnly = true)
-    public Page<LedgerEntry> statement(UUID accountId, Pageable pageable) {
+    public Page<StatementItemResponse> statement(UUID accountId, Pageable pageable) {
         accountService.getCustomer(accountId);
-        return entries.findByAccountIdOrderByCreatedAtDescIdDesc(accountId, pageable);
+        return entries.findStatement(accountId, pageable);
     }
 
     /** Bloqueia as duas contas até o fim da transação de quem chama e devolve os saldos atuais. */

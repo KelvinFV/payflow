@@ -4,6 +4,7 @@ import com.payflow.shared.PageQuery;
 import com.payflow.shared.PageResponse;
 import jakarta.validation.Valid;
 import java.util.UUID;
+import java.util.function.Function;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +23,6 @@ public class StatementController {
     @GetMapping(path = "/accounts/{id}/statement", produces = MediaType.APPLICATION_JSON_VALUE)
     public PageResponse<StatementItemResponse> statement(
             @PathVariable UUID id, @Valid @ParameterObject PageQuery query) {
-        return PageResponse.from(ledgerService.statement(id, query.toPageable()), StatementItemResponse::from);
+        return PageResponse.from(ledgerService.statement(id, query.toPageable()), Function.identity());
     }
 }

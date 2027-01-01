@@ -34,7 +34,7 @@ Este é o contrato entre os agentes. Quem escreve os testes e quem escreve o có
 - Conta na resposta: `id`, `holderName`, `maskedDocument` (`***.***.789-**`), `balanceCents`.
 - Corpo da transferência: `payerAccountId`, `payeeAccountId`, `amountCents`.
 - Transferência na resposta 201: `id`, `payerAccountId`, `payeeAccountId`, `amountCents`, `status` (`COMPLETED`), `createdAt`. A rejeitada responde com o erro 422 e fica gravada com `status` `REJECTED` e o `code` em `rejection_reason`.
-- Item do extrato: `id`, `type` (`DEPOSIT` ou, a partir da Etapa 2, `TRANSFER`), `amountCents` com sinal (negativo saiu, positivo entrou), `createdAt`.
+- Item do extrato: `id`, `type` (`DEPOSIT` ou, a partir da Etapa 2, `TRANSFER`), `amountCents` com sinal (negativo saiu, positivo entrou), `counterpartyName` (nome do titular da outra conta na transferência; `null` no depósito, porque a conta `SYSTEM` não aparece na api), `createdAt`.
 - Item de notificação: `id`, `type` (`TRANSFER_SENT`, `TRANSFER_RECEIVED` ou `TRANSFER_REJECTED`), `transferId`, `amountCents` (sempre positivo), `rejectionReason` (nulo, salvo na rejeitada), `createdAt` (o `occurredAt` do evento).
 - Páginas: `items`, `page`, `size`, `totalItems`.
 

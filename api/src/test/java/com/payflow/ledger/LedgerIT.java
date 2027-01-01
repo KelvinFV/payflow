@@ -87,10 +87,29 @@ class LedgerIT extends IntegrationTest {
         assertThat(page.get("size").asInt()).isEqualTo(2);
         assertThat(page.get("totalItems").asLong()).isEqualTo(5);
         JsonNode item = page.get("items").get(0);
-        assertThat(item.propertyNames()).containsExactlyInAnyOrder("id", "type", "amountCents", "createdAt");
+        assertThat(item.propertyNames()).containsExactlyInAnyOrder(
+                "id", "type", "amountCents", "counterpartyName", "createdAt");
         assertThat(item.get("type").asString()).isEqualTo("DEPOSIT");
         assertThat(item.get("createdAt").asString()).endsWith("Z");
         assertThat(Instant.parse(item.get("createdAt").asString())).isBeforeOrEqualTo(Instant.now());
+    }
+
+    /** Vale o tipo do movimento: um DEPOSIT não mostra a outra conta nem quando ela é de um cliente. */
+    @Test
+    void depositBetweenCustomersHasNoCounterpartyName() {
+        UUID debtor = newAccount();
+        UUID creditor = newAccount();
+        deposit(debtor, 100);
+        ledger.post(MovementType.DEPOSIT, debtor, creditor, 40);
+
+        assertThat(amounts(statement(debtor, ""))).containsExactly(-40L, 100L);
+        assertThat(amounts(statement(creditor, ""))).containsExactly(40L);
+        for (UUID account : List.of(debtor, creditor)) {
+            assertThat(statement(account, "").get("items").valueStream()).allSatisfy(item -> {
+                assertThat(item.has("counterpartyName")).isTrue();
+                assertThat(item.get("counterpartyName").isNull()).isTrue();
+            });
+        }
     }
 
     @Test
