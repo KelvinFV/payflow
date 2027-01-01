@@ -23,17 +23,17 @@ Este é o contrato entre os agentes. Quem escreve os testes e quem escreve o có
 
 | Método e caminho | Uso |
 |---|---|
-| `GET /accounts` | lista as contas de clientes |
+| `GET /accounts?page=0&size=20` | contas de clientes, da mais antiga para a mais nova |
 | `POST /accounts` | cria conta: `holderName`, `document` |
 | `GET /accounts/{id}` | dados e saldo |
 | `GET /accounts/{id}/statement?page=0&size=20` | extrato, do mais recente para o mais antigo |
 | `POST /transfers` | transfere; cabeçalho `Idempotency-Key` obrigatório |
 | `GET /accounts/{id}/notifications?page=0&size=20` | notificações, da mais recente para a mais antiga |
 
-- Ids são UUID. `size` vai até 100. `Idempotency-Key` tem de 1 a 64 caracteres.
+- Ids são UUID. `size` vai até 100. `Idempotency-Key` tem de 1 a 64 caracteres entre letras sem acento, números, `-` e `_`.
 - Conta na resposta: `id`, `holderName`, `maskedDocument` (`***.456.789-**`), `balanceCents`.
 - Corpo da transferência: `payerAccountId`, `payeeAccountId`, `amountCents`.
-- Transferência na resposta: `id`, `payerAccountId`, `payeeAccountId`, `amountCents`, `status` (`COMPLETED` ou `REJECTED`), `rejectionReason`, `createdAt`.
+- Transferência na resposta 201: `id`, `payerAccountId`, `payeeAccountId`, `amountCents`, `status` (`COMPLETED`), `createdAt`. A rejeitada responde com o erro 422 e fica gravada com `status` `REJECTED` e o `code` em `rejection_reason`.
 - Item do extrato: `id`, `type` (`DEPOSIT` ou, a partir da Etapa 2, `TRANSFER`), `amountCents` com sinal (negativo saiu, positivo entrou), `createdAt`.
 - Páginas: `items`, `page`, `size`, `totalItems`.
 
@@ -53,7 +53,7 @@ Este é o contrato entre os agentes. Quem escreve os testes e quem escreve o có
 | 422 | `IDEMPOTENCY_KEY_REUSED` | mesma chave com corpo diferente |
 | 500 | `INTERNAL_ERROR` | falha inesperada, com texto genérico |
 
-Rota inexistente (404), método (405), formato de resposta (406) e tipo de conteúdo (415) mantêm o próprio status, com `code` `INVALID_REQUEST`.
+O corpo da requisição tem no máximo 16 KB. Rota inexistente (404), método (405), formato de resposta (406), corpo grande demais (413) e tipo de conteúdo (415) mantêm o próprio status, com `code` `INVALID_REQUEST`.
 
 Transferência concluída devolve 201. Repetir a mesma chave com o mesmo corpo devolve a resposta original, seja ela concluída ou rejeitada, sem mover dinheiro de novo. A chave é única no sistema inteiro.
 
@@ -65,6 +65,14 @@ Transferência concluída devolve 201. Repetir a mesma chave com o mesmo corpo d
 - O depósito inicial sai de uma conta interna do sistema (`SYSTEM`). Só ela pode ficar negativa, e ela não aparece na api nem aceita transferências.
 - Contas de clientes têm `CHECK` no banco impedindo saldo negativo.
 - O bloqueio das duas contas é feito no `SELECT`, em ordem de id. O Hibernate gera `FOR NO KEY UPDATE`, variante do `FOR UPDATE` no PostgreSQL que também serializa as mudanças de saldo.
+
+## Transferências e limites
+
+- `amountCents` vai de 1 a 100.000.000.000 (R$ 1 bilhão); fora disso é `INVALID_REQUEST` e nada é gravado.
+- Limites em `payflow.transfer.max-amount-cents` (padrão 500.000, R$ 5.000) e `payflow.transfer.daily-limit-cents` (padrão 1.000.000, R$ 10.000). Atingir o limite exato é permitido.
+- O limite diário soma as transferências `COMPLETED` do pagador desde a meia-noite de São Paulo.
+- Ordem das verificações: formato (400), mesma conta, chave já usada, contas existentes (404), limite por transferência, limite diário, saldo. Vale o primeiro erro.
+- Só transferências concluídas ou rejeitadas ocupam a chave. Erros 400, 404 e `SAME_ACCOUNT` não gravam nada.
 
 ## Datas
 
