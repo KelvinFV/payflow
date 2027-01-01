@@ -1,5 +1,12 @@
 name: payflow
 
+# Sem limite, o log de um contêiner cresce até encher o disco.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   db:
     image: postgres:18-alpine
@@ -33,6 +40,7 @@ services:
       - ./infra/postgres/criar-banco.sql:/docker-entrypoint-initdb.d/10-criar-banco.sql:ro
       - ./certs:/certs:ro
     mem_limit: 512m
+    logging: *logging
     healthcheck:
       # Por TCP: o servidor temporário da primeira inicialização só atende no socket.
       # Com o usuário da aplicação, o único que o pg_hba.conf aceita por TCP.
@@ -42,5 +50,73 @@ services:
       retries: 12
       start_period: 30s
 
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      # Um nó só: broker e controller no mesmo processo (KRaft).
+      # Com qualquer KAFKA_* definida, a imagem ignora a configuração padrão dela.
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # INTERNAL atende os contêineres do compose; HOST, os programas do Windows.
+      # CONTROLLER só escuta dentro do próprio contêiner.
+      KAFKA_LISTENERS: INTERNAL://:19092,HOST://:9092,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Não há outro nó para guardar réplica.
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      # A api declara o tópico, mas pode subir antes do Kafka.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 1
+      # 64 KB por lote; o consumidor recusa mensagens acima de 16 KB.
+      KAFKA_MESSAGE_MAX_BYTES: 65536
+      # O broker regrava sem compressão e confere o tamanho de novo: um lote
+      # pequeno comprimido não vira centenas de MB no consumidor.
+      KAFKA_COMPRESSION_TYPE: uncompressed
+      # Pouco disco: até 64 MB por partição, em segmentos de 16 MB. Sem prazo, para
+      # um ambiente desligado por dias não perder eventos ainda não consumidos.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: -1
+      KAFKA_LOG_RETENTION_BYTES: 67108864
+      KAFKA_LOG_SEGMENT_BYTES: 16777216
+      KAFKA_LOG_INDEX_SIZE_MAX_BYTES: 1048576
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 1
+      KAFKA_OFFSETS_TOPIC_SEGMENT_BYTES: 16777216
+      KAFKA_METADATA_LOG_SEGMENT_BYTES: 16777216
+      KAFKA_METADATA_MAX_RETENTION_BYTES: 67108864
+      # O padrão, 128 MB, ocuparia boa parte do heap.
+      KAFKA_LOG_CLEANER_DEDUPE_BUFFER_SIZE: 16777216
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    # A imagem declara volumes nestas pastas, que não usamos: em memória, não
+    # sobram volumes anônimos no disco.
+    tmpfs:
+      - /etc/kafka/secrets
+      - /mnt/shared/config
+    mem_limit: 768m
+    logging: *logging
+    # Tempo para o broker fechar os segmentos antes de ser encerrado à força.
+    stop_grace_period: 30s
+    healthcheck:
+      # Faz uma requisição de verdade ao broker. O heap menor é só desta checagem,
+      # que abre outra JVM: por isso o intervalo é maior que o do banco.
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:19092 >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+
 volumes:
   db_data:
+  kafka_data:
