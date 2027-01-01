@@ -85,6 +85,8 @@ spring:
 server:
   # Só a própria máquina alcança a api, que ainda não tem login; no contêiner é 0.0.0.0
   address: ${PAYFLOW_SERVER_ADDRESS:127.0.0.1}
+  # O X-Forwarded-Host viria de quem chama e burlaria a lista de payflow.web.allowed-hosts
+  forward-headers-strategy: none
 
 management:
   endpoints:
@@ -120,6 +122,11 @@ payflow:
   transfer:
     max-amount-cents: ${PAYFLOW_TRANSFER_MAX_AMOUNT_CENTS:500000}
     daily-limit-cents: ${PAYFLOW_TRANSFER_DAILY_LIMIT_CENTS:1000000}
+  web:
+    # Única origem que o navegador pode usar para chamar a api; nunca "*"
+    origin: ${PAYFLOW_WEB_ORIGIN:http://localhost:3000}
+    # Nomes pelos quais a api atende (cabeçalho Host, sem a porta)
+    allowed-hosts: ${PAYFLOW_ALLOWED_HOSTS:localhost,127.0.0.1,[::1]}
   kafka:
     topic: payflow.transfers
   outbox:

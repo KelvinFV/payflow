@@ -10,7 +10,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -26,7 +25,7 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * isso o 413 não depende de onde o Jackson pararia nem de outro erro do pedido.
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Order(FilterOrder.BODY_LIMIT)
 public class BodyLimitFilter extends OncePerRequestFilter {
 
     private static final int MAX_BODY_BYTES = 16 * 1024;
