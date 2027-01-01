@@ -19,13 +19,18 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Base dos testes com banco. Todas as classes herdam a mesma configuração, então a suíte inteira
- * usa um contêiner e um contexto Spring. O Ryuk remove o contêiner no fim da execução.
+ * usa um PostgreSQL, um Kafka e um contexto Spring. O Ryuk remove os contêineres no fim da execução.
+ *
+ * <p>O agendamento do publicador fica desligado: os eventos só saem quando um teste chama
+ * {@code publishPending}, e nenhum teste disputa a fila com ele.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class IntegrationTest {
@@ -41,12 +46,26 @@ public abstract class IntegrationTest {
     private static final PostgreSQLContainer POSTGRES =
             new PostgreSQLContainer("postgres:18-alpine").withStartupTimeout(Duration.ofMinutes(4));
 
+    /** Listener do Kafka que anuncia o endereço do proxy; os dados do contêiner são descartáveis. */
+    private static final int PROXIED_PORT = 19092;
+
+    private static final KafkaProxy KAFKA_PROXY = new KafkaProxy();
+
+    private static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:4.4.0")
+            .withListener("0.0.0.0:" + PROXIED_PORT, KAFKA_PROXY::address)
+            .withEnv("KAFKA_HEAP_OPTS", "-Xms128m -Xmx256m")
+            // O padrão, 128 MB, não caberia com folga neste heap
+            .withEnv("KAFKA_LOG_CLEANER_DEDUPE_BUFFER_SIZE", "16777216")
+            .withStartupTimeout(Duration.ofMinutes(4));
+
     private static final HttpClient HTTP =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     static {
-        POSTGRES.start();
+        KAFKA.addExposedPort(PROXIED_PORT);
+        Startables.deepStart(POSTGRES, KAFKA).join();
+        KAFKA_PROXY.forwardTo(KAFKA.getHost(), KAFKA.getMappedPort(PROXIED_PORT));
     }
 
     @Autowired
@@ -55,12 +74,18 @@ public abstract class IntegrationTest {
     @Value("${local.server.port}")
     private int port;
 
-    // Tem prioridade sobre o .env e as variáveis de ambiente: o banco de desenvolvimento fica fora
+    // Tem prioridade sobre o .env e as variáveis de ambiente: o banco e o Kafka de desenvolvimento
+    // ficam fora
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.kafka.bootstrap-servers", KAFKA_PROXY::address);
+        // Estas duas venceriam a geral se alguém as definisse no .env
+        registry.add("spring.kafka.producer.bootstrap-servers", KAFKA_PROXY::address);
+        registry.add("spring.kafka.consumer.bootstrap-servers", KAFKA_PROXY::address);
+        registry.add("payflow.outbox.scheduler-enabled", () -> "false");
         registry.add("payflow.crypto.data-key", () -> TestKeys.TEST_ONLY_DATA_KEY);
         registry.add("payflow.crypto.hash-key", () -> TestKeys.TEST_ONLY_HASH_KEY);
         registry.add("payflow.seed.enabled", () -> "true");
@@ -74,8 +99,33 @@ public abstract class IntegrationTest {
         }
     }
 
+    /** Endereço do Kafka de teste sem passar pelo proxy: funciona mesmo com a api sem acesso a ele. */
+    protected static String directKafkaServers() {
+        return KAFKA.getBootstrapServers();
+    }
+
+    /** Endereço que a api usa. */
+    protected static String proxiedKafkaServers() {
+        return KAFKA_PROXY.address();
+    }
+
+    /** Para a api, o Kafka sai do ar: as conexões caem e as novas são recusadas. */
+    protected static void cutKafka() {
+        KAFKA_PROXY.cut();
+    }
+
+    protected static void restoreKafka() {
+        KAFKA_PROXY.restore();
+    }
+
     protected Response get(String path) {
-        return send(HttpRequest.newBuilder().GET(), path);
+        return get(path, Map.of());
+    }
+
+    protected Response get(String path, Map<String, String> headers) {
+        HttpRequest.Builder request = HttpRequest.newBuilder().GET();
+        headers.forEach(request::header);
+        return send(request, path);
     }
 
     protected Response postRaw(String path, String body) {

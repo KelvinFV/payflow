@@ -228,7 +228,7 @@ class TransferIdempotencyIT extends TransferTestBase {
     void keyTakenAfterTheCheckIsHandledAsRepetition(long amount) throws Exception {
         UUID payer = accountWith(1_000);
         UUID payee = accountWith(0);
-        String key = newKey();
+        String key = WITHOUT_EVENT + UUID.randomUUID();
         try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
             Future<Response> request = transaction.execute(status -> {
                 jdbc.update("""
@@ -246,6 +246,8 @@ class TransferIdempotencyIT extends TransferTestBase {
         }
 
         assertRecorded(key, payer, payee, 500, "REJECTED", "INSUFFICIENT_BALANCE");
+        // A linha foi gravada pelo teste; quem perdeu a corrida não pode ter gravado evento
+        assertThat(eventsFor(payer)).isEmpty();
         assertAccount(payer, 1_000, 1);
         assertAccount(payee, 0, 0);
     }

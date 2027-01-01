@@ -27,7 +27,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 
 /** Apoio dos testes de transferência. Cada teste cria as próprias contas e chaves. */
-abstract class TransferTestBase extends IntegrationTest {
+public abstract class TransferTestBase extends IntegrationTest {
+
+    /** Prefixo da chave das transferências que um teste grava direto no banco, portanto sem evento. */
+    protected static final String WITHOUT_EVENT = "direto-no-banco-";
 
     private static final ZoneId SAO_PAULO = ZoneId.of("America/Sao_Paulo");
 
@@ -63,6 +66,43 @@ abstract class TransferTestBase extends IntegrationTest {
                 having a.balance_cents <> coalesce(sum(e.amount_cents), 0)
                     or (a.type <> 'SYSTEM' and a.balance_cents < 0)"""))
                 .as("contas com saldo negativo ou diferente dos lançamentos").isEmpty();
+    }
+
+    /** Cada transferência gravada tem exatamente um evento, com os mesmos dados, e não há evento sem ela. */
+    @AfterEach
+    void eventsMatchTheTransfers() {
+        assertThat(jdbc.queryForList("""
+                select t.id from transfer t
+                left join (select *, payload::jsonb as body from outbox_event) e
+                    on (e.body ->> 'transferId')::uuid = t.id
+                where t.idempotency_key not like ? || '%'
+                group by t.id
+                having count(e.id) <> 1
+                    or count(*) filter (where
+                        e.type = case t.status when 'COMPLETED' then 'transfer.completed' else 'transfer.rejected' end
+                        and e.event_key = t.payer_account_id::text
+                        and e.body ->> 'type' = e.type
+                        and e.body ->> 'eventId' = e.id::text
+                        and e.body ->> 'payerAccountId' = t.payer_account_id::text
+                        and e.body ->> 'payeeAccountId' = t.payee_account_id::text
+                        and (e.body ->> 'amountCents')::bigint = t.amount_cents
+                        and e.body ->> 'rejectionReason' is not distinct from t.rejection_reason) <> 1""",
+                WITHOUT_EVENT))
+                .as("transferências sem exatamente um evento igual a elas").isEmpty();
+        assertThat(jdbc.queryForList("""
+                select e.id from outbox_event e
+                where not exists (select 1 from transfer t
+                    where t.id = (e.payload::jsonb ->> 'transferId')::uuid
+                      and t.idempotency_key not like ? || '%')""", WITHOUT_EVENT))
+                .as("eventos sem transferência").isEmpty();
+    }
+
+    /** Eventos gravados em que a conta é pagadora ou recebedora, na ordem de envio. */
+    protected List<Map<String, Object>> eventsFor(UUID account) {
+        return jdbc.queryForList("""
+                select id, type, event_key, payload, created_at, sent_at from outbox_event
+                where ? in (payload::jsonb ->> 'payerAccountId', payload::jsonb ->> 'payeeAccountId')
+                order by sequence""", account.toString());
     }
 
     protected static String newKey() {

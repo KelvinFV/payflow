@@ -45,6 +45,7 @@ class TransferFailureIT extends TransferTestBase {
         }
 
         assertThat(recordedWithKey(key)).isZero();
+        assertThat(eventsFor(payer)).isEmpty();
         assertAccount(payer, 1_000, 1);
         assertAccount(payee, 0, 0);
 
@@ -67,6 +68,7 @@ class TransferFailureIT extends TransferTestBase {
             assertProblem(transfer(key, payer, payee, 100), 500, "INTERNAL_ERROR");
 
             assertThat(recordedWithKey(key)).isZero();
+            assertThat(eventsFor(payer)).isEmpty();
             assertAccount(payer, 1_000, 1);
             assertAccount(payee, almostFull, 0);
         } finally {
@@ -76,6 +78,38 @@ class TransferFailureIT extends TransferTestBase {
         assertCompleted(transfer(key, payer, payee, 100));
         assertAccount(payer, 900, 2);
         assertAccount(payee, 100, 1);
+    }
+
+    /** O gatilho falha depois de o evento ser gravado, que é o último passo da transferência. */
+    @ParameterizedTest
+    @ValueSource(longs = {100, 5_000})
+    void failureWhenSavingTheEventUndoesTheTransfer(long amount) {
+        // 100 seria concluída e 5.000 seria rejeitada
+        UUID payer = accountWith(1_000);
+        UUID payee = accountWith(0);
+        String key = newKey();
+        jdbc.execute("""
+                create function test_only_fail_event() returns trigger language plpgsql as
+                $$ begin raise exception 'falha provocada pelo teste'; end; $$""");
+        try {
+            jdbc.execute("""
+                    create trigger test_only_fail_event after insert on outbox_event
+                    for each row execute function test_only_fail_event()""");
+
+            assertProblem(transfer(key, payer, payee, amount), 500, "INTERNAL_ERROR");
+        } finally {
+            jdbc.execute("drop trigger if exists test_only_fail_event on outbox_event");
+            jdbc.execute("drop function test_only_fail_event()");
+        }
+
+        assertThat(recordedWithKey(key)).isZero();
+        assertThat(eventsFor(payer)).isEmpty();
+        assertAccount(payer, 1_000, 1);
+        assertAccount(payee, 0, 0);
+
+        transfer(key, payer, payee, amount);
+        assertThat(recordedWithKey(key)).isEqualTo(1);
+        assertThat(eventsFor(payer)).hasSize(1);
     }
 
     private void setStoredBalance(UUID account, long balanceCents) {
