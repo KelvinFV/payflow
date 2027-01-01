@@ -1,5 +1,6 @@
 package com.payflow.ledger;
 
 public enum MovementType {
-    DEPOSIT
+    DEPOSIT,
+    TRANSFER
 }
