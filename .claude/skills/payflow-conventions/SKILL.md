@@ -56,6 +56,8 @@ Este é o contrato entre os agentes. Quem escreve os testes e quem escreve o có
 
 O corpo da requisição tem no máximo 16 KB. Rota inexistente (404), método (405), formato de resposta (406), corpo grande demais (413) e tipo de conteúdo (415) mantêm o próprio status, com `code` `INVALID_REQUEST`.
 
+Chamada do navegador: só a origem do web (`PAYFLOW_WEB_ORIGIN`, padrão `http://localhost:3000`) é aceita em `/accounts` e `/transfers`. Outra origem recebe 403 com `code` `INVALID_REQUEST`, sem executar nada. O mesmo 403 vale, em qualquer rota, para um `Host` fora de `PAYFLOW_ALLOWED_HOSTS` (padrão `localhost,127.0.0.1,[::1]`), o que barra DNS rebinding. Toda resposta da aplicação leva `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` e `Cache-Control: no-store`.
+
 Transferência concluída devolve 201. Repetir a mesma chave com o mesmo corpo devolve a resposta original, seja ela concluída ou rejeitada, sem mover dinheiro de novo. A chave é única no sistema inteiro.
 
 ## Dinheiro e livro-razão
