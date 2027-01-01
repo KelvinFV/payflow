@@ -7,11 +7,15 @@ import java.io.IOException;
 import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,6 +46,9 @@ public abstract class IntegrationTest {
     protected static final long DAILY_LIMIT = 1_000_000;
 
     protected static final int MAX_BODY_BYTES = 16_384;
+
+    /** Diferente do padrão da aplicação, para os testes mostrarem que a configuração é usada. */
+    protected static final String WEB_ORIGIN = "http://web-de-teste.localhost:3999";
 
     private static final PostgreSQLContainer POSTGRES =
             new PostgreSQLContainer("postgres:18-alpine").withStartupTimeout(Duration.ofMinutes(4));
@@ -88,14 +95,25 @@ public abstract class IntegrationTest {
         registry.add("payflow.outbox.scheduler-enabled", () -> "false");
         registry.add("payflow.crypto.data-key", () -> TestKeys.TEST_ONLY_DATA_KEY);
         registry.add("payflow.crypto.hash-key", () -> TestKeys.TEST_ONLY_HASH_KEY);
+        registry.add("payflow.web.origin", () -> WEB_ORIGIN);
+        registry.add("payflow.web.allowed-hosts", () -> "localhost,127.0.0.1,[::1]");
         registry.add("payflow.seed.enabled", () -> "true");
         registry.add("payflow.transfer.max-amount-cents", () -> MAX_AMOUNT);
         registry.add("payflow.transfer.daily-limit-cents", () -> DAILY_LIMIT);
     }
 
-    protected record Response(int status, String contentType, String body) {
+    protected record Response(int status, HttpHeaders headers, String body) {
         public JsonNode json() {
             return JSON.readTree(body);
+        }
+
+        public String contentType() {
+            return header("Content-Type");
+        }
+
+        /** Vazio quando o cabeçalho não veio; repetido, junta os valores, e a comparação exata falha. */
+        public String header(String name) {
+            return String.join(", ", headers.allValues(name));
         }
     }
 
@@ -150,6 +168,14 @@ public abstract class IntegrationTest {
         return send(request, path);
     }
 
+    /** Preflight, a pergunta que o navegador faz antes de um pedido entre origens. */
+    protected Response options(String path, Map<String, String> headers) {
+        HttpRequest.Builder request =
+                HttpRequest.newBuilder().method("OPTIONS", HttpRequest.BodyPublishers.noBody());
+        headers.forEach(request::header);
+        return send(request, path);
+    }
+
     /** Completa o JSON com espaços, que não mudam o conteúdo, até o tamanho pedido em bytes. */
     protected static String padded(String json, int bytes, boolean spacesFirst) {
         String spaces = " ".repeat(bytes - json.getBytes(StandardCharsets.UTF_8).length);
@@ -158,20 +184,34 @@ public abstract class IntegrationTest {
 
     /** GET por soquete, para caminhos que o URI.create recusa. */
     protected Response getUnchecked(String target) {
+        return sendUnchecked("GET " + target, List.of("Host: localhost"), "");
+    }
+
+    /**
+     * Pedido por soquete, com a linha inicial e os cabeçalhos exatamente como escritos. O HttpClient
+     * não deixa escolher o Host sem mudar uma propriedade global da JVM.
+     */
+    protected Response sendUnchecked(String methodAndTarget, List<String> headers, String body) {
+        byte[] content = body.getBytes(StandardCharsets.UTF_8);
+        List<String> lines = new ArrayList<>();
+        // Em HTTP/1.0 a resposta vem sem chunked e termina quando a conexão fecha
+        lines.add(methodAndTarget + " HTTP/1.0");
+        lines.addAll(headers);
+        lines.add("Content-Length: " + content.length);
         try (Socket socket = new Socket("localhost", port)) {
             socket.setSoTimeout(30_000);
-            // Em HTTP/1.0 a resposta vem sem chunked e termina quando a conexão fecha
             socket.getOutputStream().write(
-                    ("GET " + target + " HTTP/1.0\r\nHost: localhost\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    (String.join("\r\n", lines) + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().write(content);
             String[] parts = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8)
                     .split("\r\n\r\n", 2);
-            String contentType = parts[0].lines()
-                    .filter(line -> line.regionMatches(true, 0, "Content-Type:", 0, 13))
-                    .map(line -> line.substring(13).strip())
-                    .findFirst().orElse("");
-            return new Response(Integer.parseInt(parts[0].split(" ")[1]), contentType, parts[1]);
+            Map<String, List<String>> received = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            parts[0].lines().skip(1).map(line -> line.split(":", 2)).forEach(header ->
+                    received.computeIfAbsent(header[0], _ -> new ArrayList<>()).add(header[1].strip()));
+            return new Response(Integer.parseInt(parts[0].split(" ")[1]),
+                    HttpHeaders.of(received, (name, value) -> true), parts[1]);
         } catch (IOException e) {
-            throw new IllegalStateException("Falha ao chamar " + target, e);
+            throw new IllegalStateException("Falha ao chamar " + methodAndTarget, e);
         }
     }
 
@@ -212,8 +252,7 @@ public abstract class IntegrationTest {
                     request.uri(URI.create("http://localhost:" + port + path))
                             .timeout(Duration.ofSeconds(60)).build(),
                     HttpResponse.BodyHandlers.ofString());
-            return new Response(response.statusCode(),
-                    response.headers().firstValue("Content-Type").orElse(""), response.body());
+            return new Response(response.statusCode(), response.headers(), response.body());
         } catch (IOException e) {
             throw new IllegalStateException("Falha ao chamar " + path, e);
         } catch (InterruptedException e) {
