@@ -32,7 +32,7 @@ public final class TestCpfs {
     }
 
     public static String masked(String digits) {
-        return "***." + digits.substring(3, 6) + "." + digits.substring(6, 9) + "-**";
+        return "***.***." + digits.substring(6, 9) + "-**";
     }
 
     /** Troca o último dígito, o que sempre invalida o CPF. */

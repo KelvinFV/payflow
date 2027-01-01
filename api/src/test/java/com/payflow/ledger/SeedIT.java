@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 class SeedIT extends IntegrationTest {
 
     private static final List<String> SEED_MASKS =
-            List.of("***.456.789-**", "***.654.321-**", "***.444.777-**");
+            List.of("***.***.789-**", "***.***.321-**", "***.***.777-**");
 
     @Autowired
     private SeedRunner seedRunner;

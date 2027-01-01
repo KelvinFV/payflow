@@ -22,7 +22,7 @@ class CpfTest {
         Cpf cpf = Cpf.parse(text);
 
         assertThat(cpf.digits()).isEqualTo(DIGITS);
-        assertThat(cpf.masked()).isEqualTo("***.456.789-**");
+        assertThat(cpf.masked()).isEqualTo("***.***.789-**");
     }
 
     @Test
@@ -55,7 +55,7 @@ class CpfTest {
     void toStringNeverShowsDocument() {
         Cpf cpf = Cpf.parse(DIGITS);
 
-        assertThat(cpf.toString()).isEqualTo("***.456.789-**");
+        assertThat(cpf.toString()).isEqualTo("***.***.789-**");
         for (String document : new String[] {DIGITS, FORMATTED}) {
             assertThat(new CreateAccountRequest("Titular", document).toString())
                     .doesNotContain(DIGITS, FORMATTED);

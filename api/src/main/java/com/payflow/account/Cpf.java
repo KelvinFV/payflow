@@ -24,7 +24,7 @@ public record Cpf(String digits) {
     }
 
     public String masked() {
-        return "***." + digits.substring(3, 6) + "." + digits.substring(6, 9) + "-**";
+        return "***.***." + digits.substring(6, 9) + "-**";
     }
 
     @Override
